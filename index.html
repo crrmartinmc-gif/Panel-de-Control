@@ -15290,6 +15290,22 @@ function dvAplicarCapasEstaticas(){
     dvOrdenarCapasMapa();
 }
 
+async function dvLeerZonasMapa(){
+    try{
+        const response=await fetch(DV_ZONAS_LOCAL_URL,{cache:"no-cache"});
+        if(!response.ok)throw new Error("zonas.geojson HTTP "+response.status);
+        const geojson=await response.json();
+        if(geojson?.type!=="FeatureCollection" || !Array.isArray(geojson.features)){
+            throw new Error("zonas.geojson no contiene un FeatureCollection válido");
+        }
+        return geojson.features;
+    }catch(error){
+        if(!await dvLecturasExclusivas.disponible())throw error;
+        const {datos}=await dvLecturasExclusivas.solicitar(DV_ZONAS_ACCION);
+        return datos.geojson.features;
+    }
+}
+
 async function cargarCapasEstaticasDiaVerde(){
     if(dvMapStaticLoaded || dvMapStaticLoading) return;
     dvMapStaticLoading=true;
@@ -15302,19 +15318,7 @@ async function cargarCapasEstaticasDiaVerde(){
         //    No esperamos al backend de reclamos.
         // =========================================================
         try{
-            const zonasExclusivas=await dvLecturasExclusivas.disponible();
-            const zonaResp=zonasExclusivas
-                ? await dvPanelFetchDiaVerde(DV_ZONAS_ACCION)
-                : await fetch(DV_ZONAS_LOCAL_URL+"?t="+Date.now(),{cache:"no-store"});
-            if(!zonaResp.ok) throw new Error("zonas.geojson HTTP "+zonaResp.status);
-
-            const zonaJSON=await zonaResp.json();
-            const geo=zonasExclusivas ? zonaJSON.datos.geojson : zonaJSON;
-            if(!geo || geo.type!=="FeatureCollection" || !Array.isArray(geo.features)){
-                throw new Error("zonas.geojson no contiene un FeatureCollection válido");
-            }
-
-            dvMapZonas=geo.features;
+            dvMapZonas=await dvLeerZonasMapa();
             dvGuardarCache("zonas",dvMapZonas);
 
             // La zona ya está disponible aunque reclamos todavía estén cargando.
@@ -16275,7 +16279,7 @@ async function dvRefrescarReclamosCompartidos(){
         if(!j.ok || !Array.isArray(j.datos?.reclamos))throw new Error(j.error||"Reclamos no disponibles");
         dvMapReclamos=j.datos.reclamos;
         if(dvLecturasExclusivas.activo()){
-            const zonas=(await dvLecturasExclusivas.solicitar(DV_ZONAS_ACCION)).datos.geojson.features;
+            const zonas=await dvLeerZonasMapa();
             if(JSON.stringify(zonas)!==JSON.stringify(dvMapZonas)){
                 dvMapZonas=zonas;dvGuardarCache("zonas",zonas);
                 if(dvMapReady)dvAplicarCapasEstaticas();
