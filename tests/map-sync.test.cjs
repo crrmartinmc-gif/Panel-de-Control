@@ -2,14 +2,17 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const C=require('../dv-contract.js');const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 function get(start,end){const a=html.indexOf(start);assert(a>=0,start);return html.slice(a,html.indexOf(end,a));}
 function harness(){
- const sources={},layers=[];
- const map={getStyle:()=>({layers:layers.slice(),sources}),getLayer:id=>layers.find(l=>l.id===id),getPaintProperty:(id,key)=>layers.find(l=>l.id===id)?.paint?.[key],setPaintProperty:(id,key,value)=>{layers.find(l=>l.id===id).paint[key]=value;},removeLayer:id=>{const i=layers.findIndex(l=>l.id===id);if(i>=0)layers.splice(i,1)},getSource:id=>sources[id],removeSource:id=>delete sources[id],addSource:(id,s)=>{sources[id]={...s,setData(d){this.data=d;}}},addLayer:l=>layers.push(l),on:()=>{}};
- const ctx=vm.createContext({DVContract:C,Date,console:{info:()=>{}},document:{getElementById:()=>null},dvMap:map,dvMapReady:true,dvMapGpsHandlersBound:false,dvMapHistoricoData:[],dvMapReclamos:[],dvMapEvidencias:[],DV_MAP_COLORS:['green','blue','orange'],dvOrdenarCapasMapa:()=>{},dvReclamoRealizado:()=>false});
+ const sources={},layers=[],images=new Map(),handlers=[];
+ const map={getStyle:()=>({layers:layers.slice(),sources}),getLayer:id=>layers.find(l=>l.id===id),getPaintProperty:(id,key)=>layers.find(l=>l.id===id)?.paint?.[key],setPaintProperty:(id,key,value)=>{layers.find(l=>l.id===id).paint[key]=value;},removeLayer:id=>{const i=layers.findIndex(l=>l.id===id);if(i>=0)layers.splice(i,1)},getSource:id=>sources[id],removeSource:id=>delete sources[id],addSource:(id,s)=>{sources[id]={...s,setData(d){this.data=d;}}},addLayer:l=>layers.push(l),
+  hasImage:id=>images.has(id),addImage(id,data,options){assert(!images.has(id));images.set(id,{data,options});},on:(type,layer,handler)=>handlers.push({type,layer,handler})};
+ const draw={scale(){},beginPath(){},arc(){},fill(){},stroke(){},rect(){},moveTo(){},lineTo(){},closePath(){},getImageData(x,y,width,height){return {width,height};}};
+ const document={getElementById:()=>null,createElement(tag){assert.equal(tag,'canvas');return {getContext:()=>draw};}};
+ const ctx=vm.createContext({DVContract:C,Date,console:{info:()=>{}},document,dvMap:map,dvMapReady:true,dvMapGpsHandlersBound:false,dvMapHistoricoData:[],dvMapReclamos:[],dvMapEvidencias:[],DV_MAP_COLORS:['#18a558','#2f80ed','#f2991f'],dvOrdenarCapasMapa:()=>{},dvReclamoRealizado:()=>false});
  for(const [start,end] of [['function dvEscapar','function dvCrearMapa'],['function dvColorPorNombre','function dvHoraTexto'],['function dvActualizarGpsFiltradoSinDestruirCapas','function dvCentrarReclamosFiltrados']])vm.runInContext(get(start,end),ctx);
- return {ctx,sources,layers};
+ return {ctx,sources,layers,images,handlers};
 }
 test('usuarios con el mismo nombre conservan posiciones y recorridos separados',()=>{
- const {ctx,sources,layers}=harness(),now=Date.now();
+ const {ctx,sources,layers,images,handlers}=harness(),now=Date.now();
  const pts=[{usuario:'pablo',nombre:'Pablo Vazquez',latitud:-34.7,longitud:-58.4,timestamp:new Date(now-4000).toISOString(),activo:1,idRecorrido:'r1'},
  {usuario:'javi',nombre:'Pablo Vazquez',latitud:'-34,8',longitud:'-58,5',timestamp:new Date(now-3000).toISOString(),activo:1,idRecorrido:'r2'},
  {usuario:'pablo',nombre:'Pablo Vazquez',latitud:-34.7001,longitud:-58.4001,timestamp:new Date(now-1000).toISOString(),activo:0,idRecorrido:'r1'}];
@@ -17,8 +20,19 @@ test('usuarios con el mismo nombre conservan posiciones y recorridos separados',
  const features=sources['dv-gps-puntos'].data.features;assert.equal(features.length,2);
  const p=features.find(f=>f.properties.usuario==='pablo');assert.deepEqual(Array.from(p.geometry.coordinates),[-58.4001,-34.7001]);assert.equal(p.properties.estado,'Recorrido finalizado');
  const j=features.find(f=>f.properties.usuario==='javi');assert.deepEqual(Array.from(j.geometry.coordinates),[-58.5,-34.8]);
+ assert.equal(p.properties.icono,'dv-camion-728078');
+ assert.equal(j.properties.icono,'dv-camion-'+ctx.dvColorPorNombre(C.userKey({usuario:'javi'}),{}).slice(1));
+ assert.deepEqual([...images.keys()].sort(),[p.properties.icono,j.properties.icono].sort());
+ for(const {data,options} of images.values())assert.equal(data.width/options.pixelRatio,36);
  assert.equal(layers.filter(l=>l.id.startsWith('dv-route-')).length,1);
- ctx.dvActualizarGpsFiltradoSinDestruirCapas(pts);assert.equal(layers.filter(l=>l.id==='dv-gps-puntos-circles').length,1);
+ ctx.dvActualizarGpsFiltradoSinDestruirCapas(pts);
+ const trucks=layers.filter(l=>l.id==='dv-gps-puntos-camiones');
+ assert.equal(trucks.length,1);
+ assert.equal(trucks[0].type,'symbol');
+ assert.deepEqual(Array.from(trucks[0].layout['icon-image']),['get','icono']);
+ assert.equal(handlers.length,1);
+ assert.equal(handlers[0].type,'click');
+ assert.equal(handlers[0].layer,trucks[0].id);
 });
 test('no une recorridos distintos ni convierte coordenadas vacías en cero',()=>{
  const {ctx,sources,layers}=harness(),now=Date.now();
@@ -28,6 +42,7 @@ test('no une recorridos distintos ni convierte coordenadas vacías en cero',()=>
  {usuario:'b',nombre:'B',latitud:-34.0001,longitud:-58,timestamp:new Date(now-190000).toISOString(),idRecorrido:'dos'}]);
  assert.equal(sources['dv-gps-puntos'].data.features.length,1);assert.equal(layers.filter(l=>l.id.startsWith('dv-route-')).length,0);
  assert.equal(sources['dv-gps-puntos'].data.features[0].properties.estado,'Sin señal reciente');
+ assert.equal(sources['dv-gps-puntos'].data.features[0].properties.icono,'dv-camion-728078');
 });
 test('sintaxis de todos los scripts del Panel',()=>{for(const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g))new vm.Script(m[1]);});
 

@@ -15484,11 +15484,12 @@ function dvActualizarGpsFiltradoSinDestruirCapas(gps){
         const ultimo=lista[lista.length-1];
         const activo=DVContract.active(ultimo);
         const reciente=Date.now()-ultimo.captura<90000;
+        const colorCamion=activo===false || !reciente ? "#728078" : color;
         gpsFeatures.push({type:"Feature",geometry:{type:"Point",coordinates:[ultimo.lng,ultimo.lat]},
             properties:{nombre:ultimo.nombre,usuario:ultimo.usuario,zona:ultimo.zona,fecha:ultimo.fecha,
                 lat:ultimo.lat,lng:ultimo.lng,precision:ultimo.precision ?? "Sin dato",
                 estado:activo===false ? "Recorrido finalizado" : reciente ? "Ubicación reciente" : "Sin señal reciente",
-                color:activo===false || !reciente ? "#728078" : color}});
+                icono:dvImagenCamionGps(colorCamion)}});
     });
 
     const style=dvMap.getStyle()||{};
@@ -15504,27 +15505,18 @@ function dvActualizarGpsFiltradoSinDestruirCapas(gps){
     }else{
         dvMap.addSource("dv-gps-puntos",{type:"geojson",data:gpsData});
         dvMap.addLayer({
-            id:"dv-gps-puntos-circles",
-            type:"circle",
-            source:"dv-gps-puntos",
-            paint:{
-                "circle-radius":["interpolate",["linear"],["zoom"],8,5,14,7,18,9],
-                "circle-color":["get","color"],
-                "circle-stroke-color":"#ffffff",
-                "circle-stroke-width":2.5,
-                "circle-opacity":0.98
-            }
-        });
-        dvMap.addLayer({
-            id:"dv-gps-puntos-labels",
+            id:"dv-gps-puntos-camiones",
             type:"symbol",
             source:"dv-gps-puntos",
             layout:{
+                "icon-image":["get","icono"],
+                "icon-size":["interpolate",["linear"],["zoom"],8,0.78,14,1,18,1.08],
+                "icon-allow-overlap":true,
                 "text-field":["get","nombre"],
                 "text-size":10,
-                "text-offset":[0,1.7],
+                "text-offset":[0,2.05],
                 "text-anchor":"top",
-                "text-allow-overlap":false
+                "text-optional":true
             },
             paint:{
                 "text-color":"#17231c",
@@ -15551,7 +15543,7 @@ function dvActualizarGpsFiltradoSinDestruirCapas(gps){
     set("dvMapPuntos",puntos.length);set("dvKpiGps",puntos.length);set("dvKpiNombres",gpsFeatures.length);
     set("dvKpiHistorico",dvMapHistoricoData.length);set("dvKpiRealizados",dvMapReclamos.filter(dvReclamoRealizado).length);
     if(!dvMapGpsHandlersBound){
-        dvMap.on("click","dv-gps-puntos-circles",e=>{
+        dvMap.on("click","dv-gps-puntos-camiones",e=>{
             const p=e.features?.[0]?.properties;if(!p)return;
             new maplibregl.Popup().setLngLat([Number(p.lng),Number(p.lat)]).setHTML(
                 `<strong>${dvEscapar(p.nombre)}</strong> · ${dvEscapar(p.usuario)}<br>${dvEscapar(p.estado)}<br>Captura: ${dvEscapar(dvHoraTexto(p.fecha))}<br>Precisión: ${dvEscapar(p.precision)} m<br>Lat: ${Number(p.lat).toFixed(6)} · Lng: ${Number(p.lng).toFixed(6)}`
@@ -15560,6 +15552,76 @@ function dvActualizarGpsFiltradoSinDestruirCapas(gps){
         dvMapGpsHandlersBound=true;
     }
     dvOrdenarCapasMapa();
+}
+
+function dvImagenCamionGps(color){
+    const id="dv-camion-"+color.slice(1);
+    if(dvMap.hasImage(id))return id;
+
+    const lado=36;
+    const escala=2;
+    const canvas=document.createElement("canvas");
+    canvas.width=canvas.height=lado*escala;
+    const ctx=canvas.getContext("2d");
+    ctx.scale(escala,escala);
+
+    ctx.fillStyle="#fff";
+    ctx.shadowColor="rgba(15,34,42,.32)";
+    ctx.shadowBlur=4;
+    ctx.shadowOffsetY=2;
+    ctx.beginPath();
+    ctx.arc(18,17,15.5,0,Math.PI*2);
+    ctx.fill();
+    ctx.shadowColor="transparent";
+    ctx.strokeStyle=color;
+    ctx.lineWidth=1.5;
+    ctx.beginPath();
+    ctx.arc(18,17,14.5,0,Math.PI*2);
+    ctx.stroke();
+
+    ctx.strokeStyle="#193443";
+    ctx.lineWidth=1.2;
+    ctx.lineJoin="round";
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.rect(7,11,12,9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(19,13);
+    ctx.lineTo(24,13);
+    ctx.lineTo(29,17.5);
+    ctx.lineTo(29,22);
+    ctx.lineTo(7,22);
+    ctx.lineTo(7,20);
+    ctx.lineTo(19,20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle="#e8f6fc";
+    ctx.beginPath();
+    ctx.moveTo(21,14.5);
+    ctx.lineTo(23.5,14.5);
+    ctx.lineTo(26.5,17.5);
+    ctx.lineTo(21,17.5);
+    ctx.closePath();
+    ctx.fill();
+
+    for(const x of [11.5,24.5]){
+        ctx.fillStyle="#193443";
+        ctx.beginPath();
+        ctx.arc(x,22,2.8,0,Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle="#c7d9df";
+        ctx.beginPath();
+        ctx.arc(x,22,1,0,Math.PI*2);
+        ctx.fill();
+    }
+
+    dvMap.addImage(id,ctx.getImageData(0,0,canvas.width,canvas.height),{pixelRatio:escala});
+    return id;
 }
 
 function dvAgruparGpsMapa(gps){
@@ -16587,8 +16649,7 @@ function dvOrdenarCapasMapa(){
         .filter(existe);
 
     const gps=[
-        "dv-gps-puntos-circles",
-        "dv-gps-puntos-labels"
+        "dv-gps-puntos-camiones"
     ].filter(existe);
 
     const reclamos=[
@@ -16638,13 +16699,14 @@ function dvOrdenarCapasMapa(){
 
     // Segunda pasada defensiva: si una actualización asíncrona creó una ruta
     // entre las operaciones anteriores, la volvemos a anclar debajo de los
-    // reclamos en el mismo ciclo.
+    // camiones o, si no hay capa GPS, debajo de los reclamos.
     const estiloFinal=dvMap.getStyle()?.layers||[];
+    const anclaRutaFinal=anclaGps||anclaReclamo;
     estiloFinal
         .filter(l=>String(l.id||"").indexOf("dv-route-")===0 && l.type==="line")
         .forEach(l=>{
             try{
-                if(existe(DV_RECLAMOS_CIRCLE_ID)) dvMap.moveLayer(l.id,DV_RECLAMOS_CIRCLE_ID);
+                if(existe(anclaRutaFinal)) dvMap.moveLayer(l.id,anclaRutaFinal);
             }catch(e){}
         });
 
