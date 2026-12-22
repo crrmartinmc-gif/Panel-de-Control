@@ -1479,7 +1479,7 @@ function finalizarViajeSecretaria_(d) {
 }
 
 
-function ejecutarGet_(accion,parametros){ switch(accion){ case 'estadoRecorridoChofer':return estadoRecorridoChofer_(parametros||{}); case 'validarSesionPanelV1':{const s=validarSesionPanelV1_((parametros||{}).token);return {ok:true,usuario:{usuario:s.usuario,nombre:s.nombre,rol:s.rol,aplicacion:'PANEL'},expira:new Date(Number(s.expira)).toISOString()};} case 'panelGet':return ejecutarPanelGetV1_(parametros||{}); case 'estado':return {ok:true,sistema:CONFIG.NOMBRE_SISTEMA,version:CONFIG.VERSION,estado:'ONLINE',timestamp:isoAhora_()}; case 'estructura':return probarConexion(); case 'resumenPanel':return obtenerResumenPanel_(); case 'usuarios':return obtenerUsuarios(); case 'choferes':return obtenerChoferes(); case 'vehiculos':return obtenerVehiculos(); case 'servicios':return obtenerServicios(); case 'asignaciones':reconciliarAsignacionesFinalizadas_(); return obtenerAsignaciones(); case 'rutas':return obtenerRutas(); case 'puntosRuta':return obtenerPuntosRuta(); case 'inspecciones':return obtenerInspecciones(); case 'viajes':return obtenerViajes(); case 'eventos':return obtenerEventos(); case 'gps':return obtenerGPS(); case 'evidencias':return obtenerEvidencias(); case 'reportes':return obtenerReportes(); case 'mantenimiento':return obtenerMantenimiento(); case 'configuracion':return obtenerConfiguracion(); case 'listarChoferes':return obtenerChoferes(); case 'listarVehiculos':return obtenerVehiculos(); case 'listarVehiculosSecretaria':return listarVehiculosSecretaria_(parametros||{}); case 'listarServicios':return obtenerServicios(); case 'listarAsignaciones':reconciliarAsignacionesFinalizadas_(); return obtenerAsignaciones(); case 'listarViajes':return obtenerViajes(); case 'listarViajesSecretaria':return listarViajesSecretaria_(parametros||{}); case 'listarInspecciones':return obtenerInspecciones(); case 'listarReportes':return obtenerReportes(); case 'listarEvidencias':return obtenerEvidencias(); case 'listarEstadoFlota':return obtenerVehiculos(); case 'mapaDiaVerde':return obtenerMapaDiaVerde_(parametros||{}); case 'zonasDiaVerde':return obtenerZonasDiaVerde_(parametros||{}); case 'reclamosDiaVerde':return obtenerReclamosDiaVerde_(parametros||{}); case 'correccionesReclamosDiaVerde':return {correcciones:obtenerCorreccionesReclamosDiaVerde_(parametros||{})}; default:throw new Error('Acción GET no reconocida:'+accion); } } 
+function ejecutarGet_(accion,parametros){ switch(accion){ case 'estadoRecorridoChofer':return estadoRecorridoChofer_(parametros||{}); case 'validarSesionPanelV1':{const s=validarSesionPanelV1_((parametros||{}).token);return {ok:true,usuario:{usuario:s.usuario,nombre:s.nombre,rol:s.rol,aplicacion:'PANEL'},expira:new Date(Number(s.expira)).toISOString()};} case 'panelGet':return ejecutarPanelGetV1_(parametros||{}); case 'estado':return {ok:true,sistema:CONFIG.NOMBRE_SISTEMA,version:CONFIG.VERSION,estado:'ONLINE',timestamp:isoAhora_()}; case 'estructura':return probarConexion(); case 'resumenPanel':return obtenerResumenPanel_(); case 'usuarios':return obtenerUsuarios(); case 'choferes':return obtenerChoferes(); case 'vehiculos':return obtenerVehiculos(); case 'servicios':return obtenerServiciosConInicioConfirmado_(); case 'asignaciones':reconciliarAsignacionesFinalizadas_(); return obtenerAsignaciones(); case 'rutas':return obtenerRutas(); case 'puntosRuta':return obtenerPuntosRuta(); case 'inspecciones':return obtenerInspecciones(); case 'viajes':return obtenerViajes(); case 'eventos':return obtenerEventos(); case 'gps':return obtenerGPS(); case 'evidencias':return obtenerEvidencias(); case 'reportes':return obtenerReportes(); case 'mantenimiento':return obtenerMantenimiento(); case 'configuracion':return obtenerConfiguracion(); case 'listarChoferes':return obtenerChoferes(); case 'listarVehiculos':return obtenerVehiculos(); case 'listarVehiculosSecretaria':return listarVehiculosSecretaria_(parametros||{}); case 'listarServicios':return obtenerServicios(); case 'listarAsignaciones':reconciliarAsignacionesFinalizadas_(); return obtenerAsignaciones(); case 'listarViajes':return obtenerViajes(); case 'listarViajesSecretaria':return listarViajesSecretaria_(parametros||{}); case 'listarInspecciones':return obtenerInspecciones(); case 'listarReportes':return obtenerReportes(); case 'listarEvidencias':return obtenerEvidencias(); case 'listarEstadoFlota':return obtenerVehiculos(); case 'mapaDiaVerde':return obtenerMapaDiaVerde_(parametros||{}); case 'zonasDiaVerde':return obtenerZonasDiaVerde_(parametros||{}); case 'reclamosDiaVerde':return obtenerReclamosDiaVerde_(parametros||{}); case 'correccionesReclamosDiaVerde':return {correcciones:obtenerCorreccionesReclamosDiaVerde_(parametros||{})}; default:throw new Error('Acción GET no reconocida:'+accion); } } 
 function autenticarAdminKmReportes_(usuario){
   const u=String(usuario||'').trim();
   if(!u) throw new Error('Usuario administrativo requerido.');
@@ -5845,4 +5845,33 @@ function repararIniciosServiciosHoy(){
   }
   const faltantes=obtenerServicios().filter(s=>recDia_(s.FECHA)===hoy&&normalizar_(s.ESTADO)==='EN CURSO'&&!s.HORA_INICIO).length;
   const r={ok:true,reparados,serviciosEnCursoSinInicioHoy:faltantes};console.log(JSON.stringify(r));return r;
+}
+
+function obtenerServiciosConInicioConfirmado_(){
+  const servicios=obtenerServicios();
+  const sinInicio=new Map(servicios.filter(servicio=>
+    servicio.ID_SERVICIO && normalizar_(servicio.ESTADO)==='EN CURSO' &&
+    !String(servicio.HORA_INICIO ?? '').trim()
+  ).map(servicio=>[String(servicio.ID_SERVICIO).trim(),servicio]));
+  if(!sinInicio.size)return servicios;
+
+  const inicios=new Map();
+  for(const viaje of obtenerViajes()){
+    const id=String(viaje.ID_SERVICIO||'').trim();
+    if(!sinInicio.has(id))continue;
+
+    const fecha=Date.parse(viaje.HORA_INICIO);
+    if(!Number.isFinite(fecha))continue;
+
+    const anterior=inicios.get(id);
+    if(!anterior || fecha<anterior.fecha){
+      inicios.set(id,{fecha,hora:viaje.HORA_INICIO});
+    }
+  }
+
+  return servicios.map(servicio=>{
+    const id=String(servicio.ID_SERVICIO||'').trim();
+    const inicio=inicios.get(id);
+    return inicio && sinInicio.get(id)===servicio ? {...servicio,HORA_INICIO:inicio.hora} : servicio;
+  });
 }
