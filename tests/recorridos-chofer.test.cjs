@@ -4,7 +4,7 @@ function fixture(){
  const db={VIAJES:[],SERVICIOS:[],ASIGNACIONES:[],VEHICULOS:[{ID_VEHICULO:'V1',KM_ACTUAL:100},{ID_VEHICULO:'V2',KM_ACTUAL:200}],INSPECCIONES:[],EVIDENCIAS:[],RECORRIDOS_CHOFER:[]};
  for(let i=1;i<=4;i++){db.SERVICIOS.push({ID_SERVICIO:'S'+i,ESTADO:'PENDIENTE'});db.ASIGNACIONES.push({ID_ASIGNACION:'A'+i,ID_SERVICIO:'S'+i,ID_CHOFER:'C1',ID_VEHICULO:'V1',ESTADO:'ACTIVA'});}
  let id=0,upload=0,fallo='',dia='2026-11-13';const lock={waitLock(){},tryLock(){return true;},releaseLock(){}};const props={};
- const c={console:{log(){}},CONFIG:{ZONA_HORARIA:'America/Argentina/Buenos_Aires',HOJAS:Object.fromEntries(Object.keys(db).map(k=>[k,k]))},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperties:v=>Object.assign(props,v),deleteProperty:k=>delete props[k]})},Utilities:{getUuid:()=>String(++id),formatDate:v=>require('../dv-contract.js').dayKey(v)},LockService:{getUserLock:()=>lock,getScriptLock:()=>lock},ahora_:()=> dia+'T10:00:00Z',normalizar_:v=>String(v||'').trim().toUpperCase(),validarCampos_:()=>{},generarID_:p=>p+(++id),obtenerSpreadsheet_:()=>({getSheetByName:n=>db[n]?{}:null}),leerTabla_:n=>db[n],obtenerPorID_:(n,k,v)=>db[n].find(x=>String(x[k])===String(v)),insertarObjeto_:(n,v)=>{db[n].push({...v});return {...v};},actualizarPorID_:(n,k,v,changes)=>{const row=db[n].find(x=>String(x[k])===String(v));if(!row)throw Error('No existe '+v);Object.assign(row,changes);return {...row};},obtenerViajes:()=>db.VIAJES,obtenerEvidencias:()=>db.EVIDENCIAS.slice(),obtenerUsuarios:()=>[{USUARIO:'chofer',ID_CHOFER:'C1',ESTADO:'ACTIVO',APLICACION:'CHOFERES'}],registrarEvento_:()=>{},asegurarColumnaVehiculosKM_:()=>{},crearInspeccion_:()=>{const row={ID_INSPECCION:'INS'+(++id)};db.INSPECCIONES.push(row);return row;},guardarFotoDrive_:(f,n)=>{if(fallo&&n.includes(fallo))throw Error('Drive temporal');upload++;return 'https://drive.test/'+n;},crearEvidencia_:d=>{const row={ID_VIAJE:d.idViaje,URL_DRIVE:d.urlDrive,TIPO_EVIDENCIA:d.tipoEvidencia};db.EVIDENCIAS.push(row);return row;},cerrarAsignacionesDeServicio_:()=>{},validarChoferSecretaria_:()=>({chofer:{ID_CHOFER:'C1'},usuario:{ID_USUARIO:'U1'}}),vehiculoSecretariaHabilitado_:id=>db.VEHICULOS.find(v=>v.ID_VEHICULO===id)};
+ const c={console:{log(){}},CONFIG:{ZONA_HORARIA:'America/Argentina/Buenos_Aires',HOJAS:Object.fromEntries(Object.keys(db).map(k=>[k,k]))},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null,setProperties:v=>Object.assign(props,v),deleteProperty:k=>delete props[k]})},Utilities:{getUuid:()=>String(++id),formatDate:v=>require('../dv-contract.js').dayKey(v)},LockService:{getUserLock:()=>lock,getScriptLock:()=>lock},ahora_:()=> dia+'T10:00:00Z',normalizar_:v=>String(v||'').trim().toUpperCase(),validarCampos_:()=>{},generarID_:p=>p+(++id),obtenerSpreadsheet_:()=>({getSheetByName:n=>db[n]?{}:null}),leerTabla_:n=>db[n],obtenerPorID_:(n,k,v)=>db[n].find(x=>String(x[k])===String(v)),insertarObjeto_:(n,v)=>{db[n].push({...v});return {...v};},actualizarPorID_:(n,k,v,changes)=>{const row=db[n].find(x=>String(x[k])===String(v));if(!row)throw Error('No existe '+v);Object.assign(row,changes);return {...row};},obtenerServicios:()=>db.SERVICIOS,obtenerViajes:()=>db.VIAJES,obtenerEvidencias:()=>db.EVIDENCIAS.slice(),obtenerUsuarios:()=>[{USUARIO:'chofer',ID_CHOFER:'C1',ESTADO:'ACTIVO',APLICACION:'CHOFERES'}],registrarEvento_:()=>{},asegurarColumnaVehiculosKM_:()=>{},crearInspeccion_:()=>{const row={ID_INSPECCION:'INS'+(++id)};db.INSPECCIONES.push(row);return row;},guardarFotoDrive_:(f,n)=>{if(fallo&&n.includes(fallo))throw Error('Drive temporal');upload++;return 'https://drive.test/'+n;},crearEvidencia_:d=>{const row={ID_VIAJE:d.idViaje,URL_DRIVE:d.urlDrive,TIPO_EVIDENCIA:d.tipoEvidencia};db.EVIDENCIAS.push(row);return row;},cerrarAsignacionesDeServicio_:()=>{},validarChoferSecretaria_:()=>({chofer:{ID_CHOFER:'C1'},usuario:{ID_USUARIO:'U1'}}),vehiculoSecretariaHabilitado_:id=>db.VEHICULOS.find(v=>v.ID_VEHICULO===id)};
  vm.createContext(c);
  for(const n of ['normalizarKilometraje_','registrarFotosSalidaOriginal_','iniciarViajeBase_','iniciarViajeSecretariaBase_','finalizarViaje_','finalizarViajeSecretaria_','sincronizarHorarioServicioDesdeViaje_']){const a=src.indexOf('function '+n+'(');const rest=src.slice(a+10);const m=/\nfunction [A-Za-z_$]/.exec(rest);vm.runInContext(src.slice(a,m?a+10+m.index:undefined),c);}
  vm.runInContext(src.slice(src.indexOf('/* INSPECCION COMPARTIDA POR RECORRIDO')),c);
@@ -120,4 +120,26 @@ test('el envío independiente rechaza un vehículo o una asignación ajenos al v
  assert.throws(()=>f.c.iniciarViaje_({...datos,idVehiculo:'V2',etapaSalida:'FOTOS',idViaje:inicio.ID_VIAJE,fotos:f.fotos}),/no corresponden/);
  assert.throws(()=>f.c.iniciarViaje_({...datos,idAsignacion:'A2',etapaSalida:'FOTOS',idViaje:inicio.ID_VIAJE,fotos:f.fotos}),/no corresponden/);
  assert.equal(f.uploads(),0);
+});
+
+test('el panel recupera la hora real del viaje solo para servicios en curso sin inicio',()=>{
+ const f=fixture();
+ const inicio='2026-11-13T10:00:00.000Z';
+ const inicioGuardado='2026-11-13T09:58:00.000Z';
+ Object.assign(f.db.SERVICIOS[0],{ESTADO:'EN CURSO',HORA_INICIO:''});
+ Object.assign(f.db.SERVICIOS[1],{ESTADO:'EN CURSO',HORA_INICIO:inicioGuardado});
+ Object.assign(f.db.SERVICIOS[2],{ESTADO:'EN CURSO',HORA_INICIO:''});
+ f.db.VIAJES.push(
+  {ID_SERVICIO:'S1',HORA_INICIO:'2026-11-13T10:10:00.000Z'},
+  {ID_SERVICIO:'S1',HORA_INICIO:inicio},
+  {ID_SERVICIO:'S2',HORA_INICIO:inicio},
+  {ID_SERVICIO:'S3',HORA_INICIO:'inválida'},
+  {ID_SERVICIO:'S4',HORA_INICIO:inicio}
+ );
+ const servicios=f.c.obtenerServiciosConInicioConfirmado_();
+ assert.equal(servicios[0].HORA_INICIO,inicio);
+ assert.equal(servicios[1].HORA_INICIO,inicioGuardado);
+ assert.equal(servicios[2].HORA_INICIO,'');
+ assert.equal(servicios[3].HORA_INICIO,undefined);
+ assert.equal(f.db.SERVICIOS[0].HORA_INICIO,'');
 });
