@@ -2554,6 +2554,7 @@ textarea.form-control{
 #mapa .dv-popup-sub{margin-top:4px;color:#5a665f !important;font-size:11px;}
 #mapa .dv-map-filterbar{position:absolute;left:14px;top:72px;z-index:600;display:flex;align-items:center;gap:7px;flex-wrap:wrap;max-width:calc(100% - 320px);}
 #mapa .dv-map-filter{height:34px;border:1px solid #cfd7e3;border-radius:8px;background:#fff;color:#17231c;font:600 11px Inter,Arial,sans-serif;padding:0 9px;box-shadow:0 4px 14px rgba(0,0,0,.18);outline:none;}
+#mapa #dvFiltroCgmMapa{max-width:100%;}
 #mapa .dv-map-filter:focus{border-color:#18a558;box-shadow:0 0 0 2px rgba(24,165,88,.18),0 4px 14px rgba(0,0,0,.18);}
 #mapa .dv-map-filter-reset{height:34px;border:0;border-radius:8px;background:#17231c;color:#fff;font:800 11px Inter,Arial,sans-serif;padding:0 11px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.18);}
 #mapa .dv-map-filter-reset:hover{background:#0e5f32;}
@@ -4185,7 +4186,7 @@ hr{border-color:var(--de-line)!important}
             </div>
 
             <div id="dvMapFilterBar" class="dv-map-filterbar">
-                <select id="dvFiltroCgmMapa" class="dv-map-filter" title="Filtrar por CGM" onchange="dvCambioCgmMapa()">
+                <select id="dvFiltroCgmMapa" class="dv-map-filter" title="Filtrar por CGM" aria-label="Filtrar por CGM" onchange="dvCambioCgmMapa()">
                     <option value="">Todos los CGM</option>
                 </select>
                 <select id="dvFiltroZonaMapa" class="dv-map-filter" title="Filtrar por zona" onchange="dvCambioZonaMapa()">
@@ -14314,7 +14315,7 @@ let dvMapZonas = [];
 let dvMapZoneHandlersBound = false;
 let dvMapGpsData = [];
 let dvMapHistoricoData = [];
-let dvMapFiltros = {cgm:"",zona:"",chofer:"",reclamo:""};
+let dvMapFiltros = {cgms:[],zona:"",chofer:"",reclamo:""};
 
 
 const DV_ZONAS_ACCION = "zonasDiaVerde";
@@ -14885,9 +14886,8 @@ const DV_CGM_ZONAS={
     LLAVALLOL:["Llavallol Norte","Llavallol Sur"],
     TURDERA:["Turdera"]
 };
-function dvListaZonasCgm(cgm){
-    if(!cgm)return Object.values(DV_CGM_ZONAS).flat();
-    return DV_CGM_ZONAS[dvNormalizar(cgm).toUpperCase()]?.slice()||[];
+function dvListaZonasCgm(cgms){
+    return (cgms.length ? cgms : Object.keys(DV_CGM_ZONAS)).flatMap(cgm=>DV_CGM_ZONAS[cgm]);
 }
 function dvClaveCgmCanonico(valor){
     const x=dvNormalizar(valor);
@@ -15002,61 +15002,17 @@ function dvZonaPermitidaParaFiltro(zonaCanonica){
     if(dvMapFiltros.zona){
         return z===dvNormalizar(dvMapFiltros.zona);
     }
-    if(dvMapFiltros.cgm){
-        const c=dvClaveCgmCanonico(dvMapFiltros.cgm);
-        const permitidas=dvListaZonasCgm(c).map(dvNormalizar);
-        return permitidas.includes(z);
+    if(dvMapFiltros.cgms.length){
+        return dvListaZonasCgm(dvMapFiltros.cgms).some(zona=>dvNormalizar(zona)===z);
     }
     return true;
 }
 
-function dvFiltroCoincideObjeto(o){
-    const z=dvZonaCanonica(o);
-    const c=dvCgmObjeto(o)||dvInferirCgmPorZona(z);
-    const cgmSeleccionado=dvClaveCgmCanonico(dvMapFiltros.cgm||"");
-    const zonaSeleccionada=dvNormalizar(dvMapFiltros.zona||"");
-
-    const okCgm=!dvMapFiltros.cgm || c===cgmSeleccionado;
-    const okZona=!zonaSeleccionada || z===zonaSeleccionada;
-    return okCgm && okZona;
-}
-
-// V40: CGM visual = unión geográfica de sus polígonos.
-// La localidad/CGM administrativa NO puede hacer aparecer un pin fuera
-// de la zona geográfica cuando el reclamo ya tiene coordenadas.
-// Si no hay coordenadas, se conserva el dato administrativo para filtros
-// de datos, pero ese reclamo no puede dibujarse en el mapa.
-function dvZonaVisiblePorFiltros(reclamo) {
-    /*
-     * V40 — MISMA LÓGICA QUE LA APP DÍA VERDE.
-     *
-     * En Día Verde el dato administrativo de Google Sheets es la verdad:
-     *   1) CGM = reclamo.localidad
-     *   2) ZONA = reclamo.zona
-     *   3) El polígono se usa para visualizar/centrar la zona, NO para
-     *      decidir si el reclamo pertenece o no al CGM.
-     *
-     * Esto replica coincideZona() de la app Día Verde:
-     *   - primero exige localidad == CGM seleccionado
-     *   - luego, si hay zona seleccionada, exige zona == zona seleccionada
-     *
-     * Las coordenadas solo determinan si el reclamo puede dibujarse.
-     * No se vuelve a clasificar el reclamo por punto-en-polígono.
-     */
-    const cgmFiltro=dvClaveCgmCanonico(dvMapFiltros.cgm||'');
-    const zonaFiltro=dvNormalizar(dvMapFiltros.zona||'');
-
-    if(!cgmFiltro && !zonaFiltro) return true;
-
-    const cgmReclamo=dvCgmObjeto(reclamo);
-    if(cgmFiltro && cgmReclamo!==cgmFiltro) return false;
-
-    if(zonaFiltro){
-        const zonaReclamo=dvNormalizar(dvZonaCanonica(reclamo));
-        return zonaReclamo===zonaFiltro;
-    }
-
-    return true;
+// Las coordenadas ubican el pin. El CGM y la zona del reclamo vienen de la planilla.
+function dvZonaVisiblePorFiltros(reclamo){
+    const {cgms,zona}=dvMapFiltros;
+    if(cgms.length && !cgms.includes(dvCgmObjeto(reclamo)))return false;
+    return !zona || dvZonaCanonica(reclamo)===dvNormalizar(zona);
 }
 
 function dvZonaGeoVisiblePorFiltros(feature){
@@ -15080,14 +15036,14 @@ function dvObtenerReclamosFiltradosMapa(){
     // Diagnóstico único: permite saber exactamente en qué etapa se reduce
     // la colección y evita confundir CGM/ZONA/ESTADO con la capa visual.
     const firma=[
-        dvMapFiltros.cgm||"",dvMapFiltros.zona||"",estado||"",
+        dvMapFiltros.cgms.join("+"),dvMapFiltros.zona||"",estado||"",
         todos.length,porGeografia.length,porEstado.length,conCoordenadas.length
     ].join("|");
     if(window.dvUltimaFirmaDiagnosticoReclamosV37!==firma){
         window.dvUltimaFirmaDiagnosticoReclamosV37=firma;
         const realizadosTodos=todos.filter(d=>dvReclamoRealizado(d)).length;
         console.info("DV FILTRO V40 — PINES FILTRADOS · LÓGICA DÍA VERDE:",{
-            cgm:dvMapFiltros.cgm||"TODOS",
+            cgm:dvMapFiltros.cgms.join("+")||"TODOS",
             zona:dvMapFiltros.zona||"TODAS",
             estado:estado||"TODOS",
             total:todos.length,
@@ -15145,9 +15101,9 @@ function dvRenderMarcadoresReclamos(){
         features:features.length,
         source:DV_RECLAMOS_SOURCE_ID
     });
-    if(dvMapFiltros.cgm||dvMapFiltros.zona||dvMapFiltros.reclamo){
+    if(dvMapFiltros.cgms.length||dvMapFiltros.zona||dvMapFiltros.reclamo){
         console.info("DV VERDAD RECLAMOS V40:",{
-            filtroCgm:dvMapFiltros.cgm||"TODOS",
+            filtroCgm:dvMapFiltros.cgms.join("+")||"TODOS",
             filtroZona:dvMapFiltros.zona||"TODAS",
             estado:dvMapFiltros.reclamo||"TODOS",
             pinesDibujados:features.length
@@ -15168,7 +15124,7 @@ function dvAplicarCapasEstaticas(){
         type:"FeatureCollection",
         features:Array.isArray(dvMapZonas)?dvMapZonas:[]
     };
-    const haySeleccion=!!(dvMapFiltros.cgm||dvMapFiltros.zona);
+    const haySeleccion=!!(dvMapFiltros.cgms.length||dvMapFiltros.zona);
     const seleccionadas=haySeleccion
         ? (Array.isArray(dvMapZonas)?dvMapZonas:[]).filter(dvZonaGeoVisiblePorFiltros)
         : [];
@@ -15869,7 +15825,8 @@ function dvCentrarReclamosFiltrados(){
         .map(d=>dvReclamoLatLng(d))
         .filter(Boolean);
 
-    if(reclamos.length){
+    const encuadrarCgms=dvMapFiltros.cgms.length>1 && !dvMapFiltros.zona;
+    if(reclamos.length && !encuadrarCgms){
         const bounds=new maplibregl.LngLatBounds();
         reclamos.forEach(pos=>bounds.extend([pos[1],pos[0]]));
 
@@ -15891,10 +15848,11 @@ function dvCentrarReclamosFiltrados(){
 
     const zonas=(Array.isArray(dvMapZonas)?dvMapZonas:[])
         .filter(dvZonaGeoVisiblePorFiltros);
-    if(!zonas.length)return;
+    if(!zonas.length && !reclamos.length)return;
 
     const bounds=new maplibregl.LngLatBounds();
-    let tieneBounds=false;
+    reclamos.forEach(pos=>bounds.extend([pos[1],pos[0]]));
+    let tieneBounds=reclamos.length>0;
 
     const extenderCoords=(coords)=>{
         if(!Array.isArray(coords))return;
@@ -15975,7 +15933,7 @@ function dvActualizarEstadoFiltroMapa(){
     if(badge){badge.textContent=reciente ? "CONSULTA ACTUALIZADA" : "SIN ACTUALIZAR";badge.classList.toggle("badge-red",!reciente);badge.classList.toggle("badge-green",!!reciente);}
     const dot=document.getElementById("dvMapLiveDot");if(dot)dot.classList.toggle("off",!reciente);
     const detalle=conexion+(atrasoReclamos ? " · Reclamos pendientes de actualización" : "")+(!dvEvidenceLastSuccess || Date.now()-dvEvidenceLastSuccess>90000 ? " · Evidencias pendientes de actualización" : "");
-    const tieneFiltro=!!(dvMapFiltros.cgm||dvMapFiltros.zona||dvMapFiltros.chofer||dvMapFiltros.reclamo);
+    const tieneFiltro=!!(dvMapFiltros.cgms.length||dvMapFiltros.zona||dvMapFiltros.chofer||dvMapFiltros.reclamo);
     if(!tieneFiltro){
         status.textContent=`${detalle} · ${dvMapZonas.length} zonas · ${dvMapReclamos.length} reclamos`;
         return;
@@ -15983,11 +15941,11 @@ function dvActualizarEstadoFiltroMapa(){
     const zonasSeleccionadas=(Array.isArray(dvMapZonas)?dvMapZonas:[]).filter(dvZonaGeoVisiblePorFiltros);
     const reclamosVisibles=dvObtenerReclamosFiltradosMapa();
     status.textContent=`${detalle} · ${zonasSeleccionadas.length} zonas · ${reclamosVisibles.length} reclamos con ubicación`;
-    const firmaFiltro=[dvMapFiltros.cgm,dvMapFiltros.zona,dvMapFiltros.chofer,dvMapFiltros.reclamo,reclamosVisibles.length].join("|");
+    const firmaFiltro=[dvMapFiltros.cgms.join("+"),dvMapFiltros.zona,dvMapFiltros.chofer,dvMapFiltros.reclamo,reclamosVisibles.length].join("|");
     if(window.dvUltimaFirmaFiltroMapa!==firmaFiltro){
         window.dvUltimaFirmaFiltroMapa=firmaFiltro;
         console.info("FILTRO MAPA Día Verde:",{
-            cgm:dvMapFiltros.cgm||"TODOS",
+            cgm:dvMapFiltros.cgms.join("+")||"TODOS",
             zona:dvMapFiltros.zona||"TODAS",
             chofer:dvMapFiltros.chofer||"TODOS",
             reclamo:dvMapFiltros.reclamo||"TODOS",
@@ -15998,12 +15956,12 @@ function dvActualizarEstadoFiltroMapa(){
 
 function dvAplicarFiltrosMapa(){
     const filtroToken=++dvFiltroMapaToken;
-    const cgm=String(document.getElementById("dvFiltroCgmMapa")?.value||"").trim().toUpperCase();
+    const {cgms}=dvMapFiltros;
     const zona=String(document.getElementById("dvFiltroZonaMapa")?.value||"").trim();
     const chofer=String(document.getElementById("dvFiltroChoferMapa")?.value||"").trim();
     const reclamo=String(document.getElementById("dvFiltroReclamoMapa")?.value||"").trim();
 
-    dvMapFiltros={cgm,zona,chofer,reclamo};
+    dvMapFiltros={cgms,zona,chofer,reclamo};
 
     const status=document.getElementById("dvMapStatusText");
     if(status)status.textContent="⏳ Aplicando filtro al mapa...";
@@ -16056,7 +16014,7 @@ function dvAplicarFiltrosMapa(){
     });
 
     console.info("FILTRO MAPA APLICADO SIN LATENCIA DE ESTILO:", {
-        cgm:cgm||"TODOS",
+        cgm:cgms.join("+")||"TODOS",
         zona:zona||"TODAS",
         estado:reclamo||"TODOS",
         visibles:reclamosVisibles.length,
@@ -16074,15 +16032,24 @@ function dvPoblarFiltrosMapa(){
     const cgmSel=document.getElementById("dvFiltroCgmMapa"),zonaSel=document.getElementById("dvFiltroZonaMapa"),choferSel=document.getElementById("dvFiltroChoferMapa");
     if(!cgmSel||!zonaSel||!choferSel)return;
     const cgms=Object.keys(DV_CGM_ZONAS);
-    const cgmActual=dvClaveCgmCanonico(dvMapFiltros.cgm||"");
-    const zonas=(cgmActual && DV_CGM_ZONAS[cgmActual] ? DV_CGM_ZONAS[cgmActual] : Object.values(DV_CGM_ZONAS).flat()).slice().sort((a,b)=>a.localeCompare(b,"es"));
+    const zonas=dvListaZonasCgm(dvMapFiltros.cgms).sort((a,b)=>a.localeCompare(b,"es"));
     const choferes=[...new Set(dvMapGpsData.map(dvValorNombreSeguro).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"es"));
     const zonaActual=dvNormalizar(dvMapFiltros.zona||"");
     const choferActual=dvNormalizar(dvMapFiltros.chofer||"");
-    cgmSel.innerHTML='<option value="">Todos los CGM</option>'+cgms.map(c=>`<option value="${dvEscapar(c)}">${dvEscapar(c.charAt(0)+c.slice(1).toLowerCase())}</option>`).join("");
+    if(cgmSel.options.length===1){
+        const etiqueta=c=>c.charAt(0)+c.slice(1).toLowerCase();
+        const opcion=(valor,texto)=>`<option value="${dvEscapar(valor)}">${dvEscapar(texto)}</option>`;
+        const individuales=cgms.map(cgm=>opcion(cgm,etiqueta(cgm)));
+        const parejas=cgms.flatMap((primero,i)=>cgms.slice(i+1).map(segundo=>
+            opcion([primero,segundo].join("+"),[primero,segundo].map(etiqueta).join(" + "))
+        ));
+        cgmSel.insertAdjacentHTML("beforeend",individuales.join("")+
+            `<optgroup label="Dos CGM">${parejas.join("")}</optgroup>`);
+    }
     zonaSel.innerHTML='<option value="">Todas las zonas</option>'+zonas.map(z=>`<option value="${dvEscapar(z)}">${dvEscapar(z)}</option>`).join("");
     choferSel.innerHTML='<option value="">Todos los choferes</option>'+choferes.map(c=>`<option value="${dvEscapar(c)}">${dvEscapar(dvNombrePunto(dvMapGpsData.find(p=>DVContract.userKey(p)===c)))} · ${dvEscapar(dvUsuarioPunto(dvMapGpsData.find(p=>DVContract.userKey(p)===c)))}</option>`).join("");
-    cgmSel.value=cgmActual && cgms.includes(cgmActual)?cgmActual:"";
+    const cgmActual=dvMapFiltros.cgms.join("+");
+    if(cgmSel.value!==cgmActual)cgmSel.value=cgmActual;
     const zonaMatch=zonas.find(z=>dvNormalizar(z)===zonaActual);
     zonaSel.value=zonaMatch||"";
     const choferMatch=choferes.find(c=>dvNormalizar(c)===choferActual);
@@ -16091,8 +16058,8 @@ function dvPoblarFiltrosMapa(){
 }
 
 function dvCambioCgmMapa(){
-    const cgm=String(document.getElementById("dvFiltroCgmMapa")?.value||"").trim().toUpperCase();
-    dvMapFiltros.cgm=cgm;
+    const valor=document.getElementById("dvFiltroCgmMapa")?.value||"";
+    dvMapFiltros.cgms=valor.split("+").filter(cgm=>Object.hasOwn(DV_CGM_ZONAS,cgm));
     dvMapFiltros.zona="";
     dvMapFiltros.chofer=String(document.getElementById("dvFiltroChoferMapa")?.value||"").trim();
     dvMapFiltros.reclamo=String(document.getElementById("dvFiltroReclamoMapa")?.value||"").trim();
@@ -16140,17 +16107,11 @@ function dvDiagnosticoSeparacionFiltros(){
     });
 }
 function dvLimpiarFiltrosMapa(){
-    dvMapFiltros={cgm:"",zona:"",chofer:"",reclamo:""};
-    if(dvMap&&dvMap.isStyleLoaded()){
-        dvPoblarFiltrosMapa();
-        const r=document.getElementById("dvFiltroReclamoMapa");if(r)r.value="";
-        dvAplicarCapasEstaticas();
-        dvRenderMarcadoresReclamos();
-        dvActualizarGpsFiltradoSinDestruirCapas(dvMapGpsData);
-        requestAnimationFrame(()=>dvCentrarReclamosFiltrados());
-    }else{
-        dvPoblarFiltrosMapa();
-    }
+    dvMapFiltros={cgms:[],zona:"",chofer:"",reclamo:""};
+    dvPoblarFiltrosMapa();
+    const reclamos=document.getElementById("dvFiltroReclamoMapa");
+    if(reclamos)reclamos.value="";
+    dvAplicarFiltrosMapa();
 }
 
 const DV_CACHE_PREFIX="panelDiaVerdeMapaV37";
