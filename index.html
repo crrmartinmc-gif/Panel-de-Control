@@ -2513,6 +2513,10 @@ textarea.form-control{
 #mapa .dv-periodos-mapa .btn[aria-pressed="true"]{border-color:#32d19a;color:#c1f7e1;background:#153d37;}
 #mapa #dvMapBadge[hidden]{display:none;}
 #mapa .dv-ayer-resumen{margin:0;min-height:42px;padding:12px 14px;font-size:12px;}
+#mapa #dvAyerFiltros{position:static;max-width:none;padding:0 14px 12px;}
+#mapa #dvAyerFiltros[hidden],#mapa #dvAyerLeyenda[hidden]{display:none;}
+#mapa #dvAyerLeyenda{max-height:50%;overflow:auto;}
+@media(min-width:801px){#mapa #dvAyerLeyenda{top:12px;}}
 #mapa .dv-ayer-reclamos{padding:14px;}
 #mapa .dv-ayer-reclamos h3{margin:0 0 10px;font-size:14px;}
 #mapa .dv-ayer-reclamos a,#mapa .dv-ayer-popup a{color:#26ba80;text-decoration:underline;}
@@ -4220,7 +4224,25 @@ hr{border-color:var(--de-line)!important}
 
     <div id="dvMapVistaAyer" class="panel" hidden>
         <p id="dvAyerResumen" class="dv-ayer-resumen" role="status"></p>
-        <div id="dvMapaAyer" class="dv-map" aria-label="Recorridos y reclamos realizados ayer" hidden></div>
+        <div id="dvAyerFiltros" class="dv-map-filterbar" hidden>
+            <select id="dvAyerFiltroCgm" class="dv-map-filter" aria-label="Filtrar por CGM" onchange="dvCambioCgmAyer()">
+                <option value="">Todos los CGM</option>
+            </select>
+            <select id="dvAyerFiltroZona" class="dv-map-filter" aria-label="Filtrar por zona" onchange="dvAplicarFiltrosAyer()">
+                <option value="">Todas las zonas</option>
+            </select>
+            <select id="dvAyerFiltroChofer" class="dv-map-filter" aria-label="Filtrar por chofer" onchange="dvAplicarFiltrosAyer()">
+                <option value="">Todos los choferes</option>
+            </select>
+            <button type="button" class="dv-map-filter-reset" onclick="dvLimpiarFiltrosAyer()">Limpiar filtros</button>
+        </div>
+        <div id="dvAyerMapaShell" class="dv-map-shell" hidden>
+            <div id="dvMapaAyer" class="dv-map" aria-label="Recorridos y reclamos realizados ayer"></div>
+            <div id="dvAyerLeyenda" class="dv-legend" hidden>
+                <div class="dv-legend-title">Recorridos por chofer</div>
+                <div id="dvAyerLeyendaItems"></div>
+            </div>
+        </div>
         <div id="dvAyerReclamos" class="dv-ayer-reclamos" hidden>
             <h3>Reclamos realizados</h3>
             <div class="table-wrap">
@@ -14322,6 +14344,11 @@ const DV_ZONAS_ACCION = "zonasDiaVerde";
 const DV_ZONAS_LOCAL_URL = "./zonas.geojson";
 const DV_RECLAMOS_ACCION = "reclamosDiaVerde";
 const DV_MAP_COLORS = ["#18a558","#2f80ed","#f2991f","#e74c3c","#8e5de7","#00a6a6"];
+const DV_MAP_EXTRA_COLORS = [
+    "#cf2671","#694700","#00547f","#675f0d","#1737b3","#922379",
+    "#92413b","#1b7372","#69749c","#ad4d00","#375b2d","#702fa8"
+];
+const dvColoresChoferes=new Map();
 
 function dvEscapar(valor){
     return String(valor ?? "")
@@ -14448,12 +14475,20 @@ function dvLimpiarCapas(){
     dvMapMarkers=[];
 }
 
-function dvColorPorNombre(nombre,mapa){
-    if(!mapa[nombre]){
-        let hash=0;for(const ch of String(nombre))hash=(Math.imul(hash,31)+ch.charCodeAt(0))>>>0;
-        mapa[nombre]=DV_MAP_COLORS[hash%DV_MAP_COLORS.length];
+function dvColorPorNombre(nombre){
+    if(dvColoresChoferes.has(nombre))return dvColoresChoferes.get(nombre);
+
+    let hash=0;
+    for(const ch of nombre)hash=(Math.imul(hash,31)+ch.charCodeAt(0))>>>0;
+    const inicial=DV_MAP_COLORS[hash%DV_MAP_COLORS.length];
+    const usados=new Set(dvColoresChoferes.values());
+    let color=[inicial,...DV_MAP_EXTRA_COLORS,...DV_MAP_COLORS].find(opcion=>!usados.has(opcion));
+    for(let i=0;!color;i++){
+        const alternativo=`hsl(${(i*137.508%360).toFixed(3)}, 78%, 38%)`;
+        if(!usados.has(alternativo))color=alternativo;
     }
-    return mapa[nombre];
+    dvColoresChoferes.set(nombre,color);
+    return color;
 }
 
 function dvNombrePunto(p){
@@ -15422,7 +15457,7 @@ function dvActualizarGpsFiltradoSinDestruirCapas(gps){
     const gpsFeatures=[];
     let routeIndex=0;
     Object.entries(porNombre).sort(([a],[b])=>a.localeCompare(b)).forEach(([key,lista])=>{
-        const color=dvColorPorNombre(key,colores);
+        const color=colores[key]=dvColorPorNombre(key);
         dvSegmentosGpsMapa(lista).forEach(seg=>{
             const coordinates=seg.map(p=>[p.lng,p.lat]);
             if(coordinates.length<2)return;
@@ -15621,6 +15656,18 @@ function dvSegmentosGpsMapa(lista){
 
 let dvInstanciaMapaAyer=null;
 let dvSolicitudMapaAyer=0;
+let dvJornadaAyer=null;
+let dvPopupMapaAyer=null;
+
+function dvGeografiaAyer(registro){
+    const zona=String(DVContract.pick(registro,["zona","ZONA","Zona"])||"").trim();
+    const [prefijo,detalle]=zona.split(/\s+[-–—|]\s+(.+)/);
+    const cgmPrefijo=dvClaveCgmCanonico(prefijo);
+    const combinada=detalle && Object.hasOwn(DV_CGM_ZONAS,cgmPrefijo);
+    const cgm=dvCgmObjeto(registro) || (combinada ? cgmPrefijo : "");
+    const zonaClave=dvZonaCanonica({cgm,zona:combinada ? detalle : zona});
+    return {cgm,zonaClave};
+}
 
 function dvFechaDeAyer(){
     const fecha=new Date(DVContract.dayKey()+"T12:00:00Z");
@@ -15675,16 +15722,22 @@ async function dvLeerMapaAyer(fecha){
         const identidad=DVContract.pick(evidencia,["claveReclamo","CLAVE_RECLAMO","idReclamo","ID_RECLAMO"]);
         const clave=identidad ? DVContract.normalize(identidad) : [dvCgmObjeto(evidencia),dvZonaCanonica(evidencia),direccion].join("|");
         const registro={
+            ...dvGeografiaAyer(evidencia),
             direccion:dvDireccionReclamo(evidencia) || direccion,
             zona:DVContract.pick(evidencia,["zona","ZONA","Zona","cgm","CGM"]) || "",
             hora:dvHoraTexto(DVContract.pick(evidencia,["hora","HORA","Hora"])),
             foto:dvUrlEvidencia(evidencia),
+            usuario:DVContract.pick(evidencia,["usuario","USUARIO","Usuario"]) || "",
+            nombre:DVContract.pick(evidencia,["nombre","NOMBRE","Nombre"]) || "",
+            idRecorrido:DVContract.routeId(evidencia),
             posicion:DVContract.coords(evidencia)
         };
         const anterior=porReclamo.get(clave);
         if(anterior){
             registro.foto=registro.foto || anterior.registro.foto;
             registro.posicion=registro.posicion || anterior.registro.posicion;
+            registro.cgm=registro.cgm || anterior.registro.cgm;
+            registro.zonaClave=registro.zonaClave || anterior.registro.zonaClave;
         }
         porReclamo.set(clave,{evidencia,registro});
     }
@@ -15706,22 +15759,122 @@ function dvEnlaceFotoAyer(foto){
         : "";
 }
 
-function dvDibujarMapaAyer(mapa,puntos,porNombre,reclamos){
-    const colores={};
-    const recorridos=Object.entries(porNombre).flatMap(([clave,lista])=>{
-        const color=dvColorPorNombre(clave,colores);
-        return dvSegmentosGpsMapa(lista).map(segmento=>{
+function dvPrepararJornadaAyer(datos,etiqueta,zonas){
+    const {porNombre}=dvAgruparGpsMapa(datos.gps);
+    const porRecorrido=new Map();
+    const choferes=new Map();
+    const recorridos=Object.entries(porNombre).sort(([a],[b])=>a.localeCompare(b)).flatMap(([chofer,lista])=>{
+        const segmentos=dvSegmentosGpsMapa(lista);
+        choferes.set(chofer,lista.at(-1));
+        const color=dvColorPorNombre(chofer);
+        return segmentos.map(segmento=>{
+            const primero=segmento[0];
+            const id=DVContract.routeId(primero);
+            if(id)porRecorrido.set(id,primero);
             const coordinates=segmento.map(p=>[p.lng,p.lat]);
             return {type:"Feature",
                 geometry:coordinates.length>1 ? {type:"LineString",coordinates} : {type:"Point",coordinates:coordinates[0]},
-                properties:{color,nombre:segmento[0].nombre,zona:segmento[0].zona}};
+                properties:{...dvGeografiaAyer(primero),chofer,color,zona:primero.zona,cantidad:coordinates.length}};
         });
     });
-    const atendidos=reclamos.flatMap((reclamo,indice)=>reclamo.posicion ? [{
-        type:"Feature",geometry:{type:"Point",coordinates:[reclamo.posicion[1],reclamo.posicion[0]]},properties:{indice}
+    const reclamos=datos.reclamos.map((reclamo,indice)=>{
+        const persona=dvUsuarioPunto(reclamo)!=="-" ? reclamo : porRecorrido.get(reclamo.idRecorrido) || reclamo;
+        const chofer=dvUsuarioPunto(persona)!=="-" || persona.nombre ? DVContract.userKey(persona) : "";
+        if(chofer && !choferes.has(chofer))choferes.set(chofer,persona);
+        return {...reclamo,indice,chofer};
+    });
+    return {etiqueta,zonas,recorridos,reclamos,choferes};
+}
+
+function dvCambioCgmAyer(){
+    document.getElementById("dvAyerFiltroZona").value="";
+    dvPoblarFiltrosAyer();
+    dvAplicarFiltrosAyer();
+}
+
+function dvLimpiarFiltrosAyer(){
+    for(const id of ["dvAyerFiltroCgm","dvAyerFiltroZona","dvAyerFiltroChofer"]){
+        document.getElementById(id).value="";
+    }
+    dvPoblarFiltrosAyer();
+    dvAplicarFiltrosAyer();
+}
+
+function dvFiltrosAyer(){
+    return {
+        cgms:dvCgmsSeleccionadosMapa(document.getElementById("dvAyerFiltroCgm").value),
+        zona:dvNormalizar(document.getElementById("dvAyerFiltroZona").value),
+        chofer:document.getElementById("dvAyerFiltroChofer").value
+    };
+}
+
+function dvPoblarFiltrosAyer(){
+    if(!dvJornadaAyer)return;
+    dvPoblarSelectoresMapa(
+        ["dvAyerFiltroCgm","dvAyerFiltroZona","dvAyerFiltroChofer"],
+        dvFiltrosAyer(),[...dvJornadaAyer.choferes.values()]
+    );
+}
+
+function dvAplicarFiltrosAyer(){
+    if(!dvJornadaAyer)return;
+    const {cgms,zona,chofer}=dvFiltrosAyer();
+    const {etiqueta,zonas,recorridos,reclamos,choferes}=dvJornadaAyer;
+    const coincide=registro=>(!cgms.length || cgms.includes(registro.cgm))
+        && (!zona || zona===registro.zonaClave) && (!chofer || chofer===registro.chofer);
+    const rutasVisibles=recorridos.filter(r=>coincide(r.properties));
+    const reclamosVisibles=reclamos.filter(coincide);
+    const puntos=rutasVisibles.reduce((total,r)=>total+r.properties.cantidad,0);
+    const sinUbicacion=reclamosVisibles.filter(r=>!r.posicion).length;
+    document.getElementById("dvAyerResumen").textContent=puntos || reclamosVisibles.length
+        ? `${etiqueta} · ${puntos} puntos GPS · ${reclamosVisibles.length} reclamos realizados${sinUbicacion ? ` · ${sinUbicacion} sin ubicación` : ""}`
+        : `${etiqueta} · Sin recorridos ni reclamos para esta selección.`;
+    document.getElementById("dvAyerReclamosFilas").innerHTML=reclamosVisibles.map(r=>
+        `<tr><td>${dvEscapar(r.direccion)}</td><td>${dvEscapar(r.zona || "—")}</td><td>${dvEscapar(r.hora)}</td><td>${dvEnlaceFotoAyer(r.foto) || "—"}</td></tr>`
+    ).join("");
+    document.getElementById("dvAyerReclamos").hidden=!reclamosVisibles.length;
+
+    const mapa=dvInstanciaMapaAyer;
+    if(!mapa?.getSource("dv-ayer-gps"))return;
+    dvPopupMapaAyer?.remove();
+    dvPopupMapaAyer=null;
+
+    const coloresVisibles=new Map(rutasVisibles.map(r=>[r.properties.chofer,r.properties.color]));
+    document.getElementById("dvAyerLeyenda").hidden=!coloresVisibles.size;
+    document.getElementById("dvAyerLeyendaItems").innerHTML=[...coloresVisibles].map(([clave,color])=>{
+        const persona=choferes.get(clave);
+        return `<div class="dv-legend-item"><span class="dv-legend-line" style="background:${color}"></span><span>${dvEscapar(dvEtiquetaChoferMapa(persona))}</span></div>`;
+    }).join("");
+
+    const atendidos=reclamosVisibles.flatMap(r=>r.posicion ? [{
+        type:"Feature",geometry:{type:"Point",coordinates:[r.posicion[1],r.posicion[0]]},properties:{indice:r.indice}
     }] : []);
-    mapa.addSource("dv-ayer-gps",{type:"geojson",data:{type:"FeatureCollection",features:recorridos}});
-    mapa.addSource("dv-ayer-reclamos",{type:"geojson",data:{type:"FeatureCollection",features:atendidos}});
+    const zonasVisibles=(cgms.length || zona) ? zonas.filter(f=>{
+        const zonaClave=dvZonaCanonica({zona:f.properties?.name || f.properties?.zona});
+        return (!zona || zonaClave===zona) && (!cgms.length || cgms.includes(dvInferirCgmPorZona(zonaClave)));
+    }) : [];
+    for(const [id,features] of [["dv-ayer-gps",rutasVisibles],["dv-ayer-reclamos",atendidos],["dv-ayer-zonas",zonasVisibles]]){
+        mapa.getSource(id).setData({type:"FeatureCollection",features});
+    }
+
+    const limites=new maplibregl.LngLatBounds();
+    const incluir=(coords)=>{
+        if(!Array.isArray(coords)||!coords.length)return;
+        if(typeof coords[0]==="number" && typeof coords[1]==="number")limites.extend([coords[0],coords[1]]);
+        else coords.forEach(incluir);
+    };
+    for(const feature of [...rutasVisibles,...atendidos,...zonasVisibles])incluir(feature.geometry?.coordinates);
+    if(!limites.isEmpty())mapa.fitBounds(limites,{padding:42,maxZoom:16,duration:0});
+}
+
+function dvDibujarMapaAyer(mapa){
+    for(const id of ["dv-ayer-zonas","dv-ayer-gps","dv-ayer-reclamos"]){
+        mapa.addSource(id,{type:"geojson",data:{type:"FeatureCollection",features:[]}});
+    }
+    mapa.addLayer({id:"dv-ayer-zonas-fill",source:"dv-ayer-zonas",type:"fill",
+        paint:{"fill-color":"#18a558","fill-opacity":0.12}});
+    mapa.addLayer({id:"dv-ayer-zonas-line",source:"dv-ayer-zonas",type:"line",
+        paint:{"line-color":"#087a3d","line-width":2}});
     mapa.addLayer({id:"dv-ayer-recorridos",source:"dv-ayer-gps",type:"line",
         filter:["==",["geometry-type"],"LineString"],layout:{"line-cap":"round","line-join":"round"},
         paint:{"line-color":["get","color"],"line-width":5}});
@@ -15733,21 +15886,20 @@ function dvDibujarMapaAyer(mapa,puntos,porNombre,reclamos){
 
     mapa.on("click",evento=>{
         const punto=mapa.queryRenderedFeatures(evento.point,{layers:["dv-ayer-atendidos","dv-ayer-gps-puntos","dv-ayer-recorridos"]})[0];
-        if(!punto)return;
-        const reclamo=reclamos[punto.properties.indice];
+        if(!punto || mapa!==dvInstanciaMapaAyer)return;
+        const reclamo=dvJornadaAyer.reclamos[punto.properties.indice];
+        const persona=dvJornadaAyer.choferes.get(punto.properties.chofer);
         const contenido=reclamo
             ? `<strong>${dvEscapar(reclamo.direccion)}</strong><p>${dvEscapar(reclamo.zona)} · ${dvEscapar(reclamo.hora)}</p>
                 ${reclamo.ubicacionPorDireccion ? "<p>Ubicación de la dirección registrada</p>" : ""}${dvEnlaceFotoAyer(reclamo.foto)}`
-            : `<strong>${dvEscapar(punto.properties.nombre)}</strong><p>${dvEscapar(punto.properties.zona)}</p>`;
-        new maplibregl.Popup({offset:12,className:"dv-ayer-popup"}).setLngLat(evento.lngLat).setHTML(contenido).addTo(mapa);
+            : `<strong>${dvEscapar(dvEtiquetaChoferMapa(persona))}</strong><p>${dvEscapar(punto.properties.zona)}</p>`;
+        dvPopupMapaAyer?.remove();
+        dvPopupMapaAyer=new maplibregl.Popup({offset:12,className:"dv-ayer-popup"})
+            .setLngLat(evento.lngLat).setHTML(contenido).addTo(mapa);
     });
     mapa.on("mouseenter","dv-ayer-atendidos",()=>{mapa.getCanvas().style.cursor="pointer";});
     mapa.on("mouseleave","dv-ayer-atendidos",()=>{mapa.getCanvas().style.cursor="";});
-
-    const limites=new maplibregl.LngLatBounds();
-    for(const punto of puntos)limites.extend([punto.lng,punto.lat]);
-    for(const punto of atendidos)limites.extend(punto.geometry.coordinates);
-    if(!limites.isEmpty())mapa.fitBounds(limites,{padding:42,maxZoom:16,duration:0});
+    dvAplicarFiltrosAyer();
 }
 
 async function dvElegirPeriodoMapa(periodo){
@@ -15757,6 +15909,8 @@ async function dvElegirPeriodoMapa(periodo){
     const idSolicitud=++dvSolicitudMapaAyer;
     const vista=document.getElementById("dvMapVistaAyer");
     const mapa=document.getElementById("dvMapaAyer");
+    const marco=document.getElementById("dvAyerMapaShell");
+    const filtros=document.getElementById("dvAyerFiltros");
     const resumen=document.getElementById("dvAyerResumen");
     const lista=document.getElementById("dvAyerReclamos");
     const filas=document.getElementById("dvAyerReclamosFilas");
@@ -15765,9 +15919,14 @@ async function dvElegirPeriodoMapa(periodo){
     document.getElementById("dvMapVistaHoy").hidden=ayer;
     document.getElementById("dvMapBadge").hidden=ayer;
     vista.hidden=!ayer;
+    dvPopupMapaAyer?.remove();
+    dvPopupMapaAyer=null;
     dvInstanciaMapaAyer?.remove();
     dvInstanciaMapaAyer=null;
-    mapa.hidden=true;
+    dvJornadaAyer=null;
+    marco.hidden=true;
+    filtros.hidden=true;
+    document.getElementById("dvAyerLeyenda").hidden=true;
     lista.hidden=true;
     filas.replaceChildren();
 
@@ -15783,9 +15942,12 @@ async function dvElegirPeriodoMapa(periodo){
     const fecha=dvFechaDeAyer();
     const etiqueta=fecha.split("-").reverse().join("/");
     resumen.textContent=`Cargando la jornada del ${etiqueta}…`;
-    let datos;
+    let datos,zonas;
     try{
-        datos=await dvLeerMapaAyer(fecha);
+        [datos,zonas]=await Promise.all([
+            dvLeerMapaAyer(fecha),
+            dvMapZonas.length ? dvMapZonas : dvLeerZonasMapa().catch(()=>[])
+        ]);
     }catch(error){
         if(idSolicitud===dvSolicitudMapaAyer){
             resumen.textContent=`No se pudo cargar el ${etiqueta}. Tocá «Ayer» para reintentar.`;
@@ -15794,26 +15956,23 @@ async function dvElegirPeriodoMapa(periodo){
     }
     if(idSolicitud!==dvSolicitudMapaAyer || !window.__PANEL_AUTH_READY__)return;
 
-    const {puntos,porNombre}=dvAgruparGpsMapa(datos.gps);
-    const reclamos=datos.reclamos;
-    const sinUbicacion=reclamos.filter(r=>!r.posicion).length;
-    resumen.textContent=puntos.length || reclamos.length
-        ? `${etiqueta} · ${puntos.length} puntos GPS · ${reclamos.length} reclamos realizados${sinUbicacion ? ` · ${sinUbicacion} sin ubicación` : ""}`
-        : `${etiqueta} · Sin recorrido GPS disponible ni reclamos realizados.`;
-    filas.innerHTML=reclamos.map(r=>
-        `<tr><td>${dvEscapar(r.direccion)}</td><td>${dvEscapar(r.zona || "—")}</td><td>${dvEscapar(r.hora)}</td><td>${dvEnlaceFotoAyer(r.foto) || "—"}</td></tr>`
-    ).join("");
-    lista.hidden=!reclamos.length;
-    if(!puntos.length && sinUbicacion===reclamos.length)return;
+    dvJornadaAyer=dvPrepararJornadaAyer(datos,etiqueta,zonas);
+    filtros.hidden=!dvJornadaAyer.recorridos.length && !dvJornadaAyer.reclamos.length;
+    dvLimpiarFiltrosAyer();
+    if(!dvJornadaAyer.recorridos.length && !dvJornadaAyer.reclamos.some(r=>r.posicion))return;
 
     try{
-        mapa.hidden=false;
+        marco.hidden=false;
         const instancia=new maplibregl.Map(dvOpcionesMapa(mapa));
         dvInstanciaMapaAyer=instancia;
         instancia.addControl(new maplibregl.NavigationControl({visualizePitch:true}),"top-left");
-        instancia.once("load",()=>dvDibujarMapaAyer(instancia,puntos,porNombre,reclamos));
+        instancia.once("load",()=>{
+            if(instancia===dvInstanciaMapaAyer)dvDibujarMapaAyer(instancia);
+        });
     }catch(error){
-        mapa.hidden=true;
+        dvInstanciaMapaAyer?.remove();
+        dvInstanciaMapaAyer=null;
+        marco.hidden=true;
         resumen.textContent+=" · No se pudo abrir el mapa.";
     }
 }
@@ -16028,14 +16187,32 @@ function dvAplicarFiltrosMapa(){
 // Estas funciones son requeridas por la carga inicial y por los selectores.
 function dvValorNombreSeguro(p){return DVContract.userKey(p);}
 
+function dvCgmsSeleccionadosMapa(valor){
+    return valor.split("+").filter(cgm=>Object.hasOwn(DV_CGM_ZONAS,cgm));
+}
+
+function dvEtiquetaChoferMapa(persona){
+    const usuario=dvUsuarioPunto(persona);
+    return usuario==="-" ? dvNombrePunto(persona) : `${dvNombrePunto(persona)} · ${usuario}`;
+}
+
 function dvPoblarFiltrosMapa(){
-    const cgmSel=document.getElementById("dvFiltroCgmMapa"),zonaSel=document.getElementById("dvFiltroZonaMapa"),choferSel=document.getElementById("dvFiltroChoferMapa");
+    dvPoblarSelectoresMapa(["dvFiltroCgmMapa","dvFiltroZonaMapa","dvFiltroChoferMapa"],dvMapFiltros,dvMapGpsData);
+}
+
+function dvPoblarSelectoresMapa(ids,filtros,puntos){
+    const [cgmSel,zonaSel,choferSel]=ids.map(id=>document.getElementById(id));
     if(!cgmSel||!zonaSel||!choferSel)return;
     const cgms=Object.keys(DV_CGM_ZONAS);
-    const zonas=dvListaZonasCgm(dvMapFiltros.cgms).sort((a,b)=>a.localeCompare(b,"es"));
-    const choferes=[...new Set(dvMapGpsData.map(dvValorNombreSeguro).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"es"));
-    const zonaActual=dvNormalizar(dvMapFiltros.zona||"");
-    const choferActual=dvNormalizar(dvMapFiltros.chofer||"");
+    const zonas=dvListaZonasCgm(filtros.cgms).sort((a,b)=>a.localeCompare(b,"es"));
+    const porChofer=new Map();
+    for(const punto of puntos){
+        const clave=dvValorNombreSeguro(punto);
+        if(clave && !porChofer.has(clave))porChofer.set(clave,punto);
+    }
+    const choferes=[...porChofer.keys()].sort((a,b)=>a.localeCompare(b,"es"));
+    const zonaActual=dvNormalizar(filtros.zona||"");
+    const choferActual=dvNormalizar(filtros.chofer||"");
     if(cgmSel.options.length===1){
         const etiqueta=c=>c.charAt(0)+c.slice(1).toLowerCase();
         const opcion=(valor,texto)=>`<option value="${dvEscapar(valor)}">${dvEscapar(texto)}</option>`;
@@ -16047,8 +16224,8 @@ function dvPoblarFiltrosMapa(){
             `<optgroup label="Dos CGM">${parejas.join("")}</optgroup>`);
     }
     zonaSel.innerHTML='<option value="">Todas las zonas</option>'+zonas.map(z=>`<option value="${dvEscapar(z)}">${dvEscapar(z)}</option>`).join("");
-    choferSel.innerHTML='<option value="">Todos los choferes</option>'+choferes.map(c=>`<option value="${dvEscapar(c)}">${dvEscapar(dvNombrePunto(dvMapGpsData.find(p=>DVContract.userKey(p)===c)))} · ${dvEscapar(dvUsuarioPunto(dvMapGpsData.find(p=>DVContract.userKey(p)===c)))}</option>`).join("");
-    const cgmActual=dvMapFiltros.cgms.join("+");
+    choferSel.innerHTML='<option value="">Todos los choferes</option>'+choferes.map(c=>`<option value="${dvEscapar(c)}">${dvEscapar(dvEtiquetaChoferMapa(porChofer.get(c)))}</option>`).join("");
+    const cgmActual=filtros.cgms.join("+");
     if(cgmSel.value!==cgmActual)cgmSel.value=cgmActual;
     const zonaMatch=zonas.find(z=>dvNormalizar(z)===zonaActual);
     zonaSel.value=zonaMatch||"";
@@ -16059,7 +16236,7 @@ function dvPoblarFiltrosMapa(){
 
 function dvCambioCgmMapa(){
     const valor=document.getElementById("dvFiltroCgmMapa")?.value||"";
-    dvMapFiltros.cgms=valor.split("+").filter(cgm=>Object.hasOwn(DV_CGM_ZONAS,cgm));
+    dvMapFiltros.cgms=dvCgmsSeleccionadosMapa(valor);
     dvMapFiltros.zona="";
     dvMapFiltros.chofer=String(document.getElementById("dvFiltroChoferMapa")?.value||"").trim();
     dvMapFiltros.reclamo=String(document.getElementById("dvFiltroReclamoMapa")?.value||"").trim();
